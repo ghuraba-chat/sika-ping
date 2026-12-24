@@ -1,0 +1,36 @@
+name: keep-warm
+# Render's free web service spins down after ~15 idle minutes, and the next request
+# waits for the instance to boot (~12-30s), so a message sent in that window lands late.
+# This pings the relay through Hassan's waking hours, and commits a heartbeat once a day
+# so GitHub does not disable the schedule after 60 days of repository inactivity.
+on:
+  schedule:
+    - cron: '*/5 5-21 * * *'   # UTC 05:00-21:59 = 08:00-00:59 Cairo
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping the relay
+        run: |
+          for i in 1 2 3; do
+            code=$(curl -s -o /dev/null -m 60 -w '%{http_code}' https://sika-nana.onrender.com/healthz || true)
+            echo "try $i -> $code"
+            if [ "$code" = "200" ]; then exit 0; fi
+            sleep 10
+          done
+          echo "relay did not answer"
+      - uses: actions/checkout@v4
+      - name: Heartbeat (keeps the schedule alive)
+        run: |
+          if [ "$(date -u +%d)" != "$(cat heartbeat.txt 2>/dev/null)" ]; then
+            date -u +%d > heartbeat.txt
+            git config user.name "sika-ping"
+            git config user.email "sika-ping@users.noreply.github.com"
+            git add heartbeat.txt
+            git commit -m "heartbeat $(date -u +%F)"
+            git push
+          fi
